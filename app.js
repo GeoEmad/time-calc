@@ -10,6 +10,12 @@
       install: 'تثبيت التطبيق',
       h: 'ساعة', m: 'دقيقة', s: 'ثانية',
       tomorrow: 'غدًا', yesterday: 'أمس',
+      between: 'الوقت بينهما', firstEarlier: 'الوقت الأول أسبق',
+      duration: function (n, unit) {
+        if (unit === 'h') return n === 1 ? 'ساعة' : n === 2 ? 'ساعتان' : n <= 10 ? 'ساعات' : 'ساعة';
+        if (unit === 'm') return n === 1 ? 'دقيقة' : n === 2 ? 'دقيقتان' : n <= 10 ? 'دقائق' : 'دقيقة';
+        return n === 1 ? 'ثانية' : n === 2 ? 'ثانيتان' : n <= 10 ? 'ثوانٍ' : 'ثانية';
+      },
       after: function (n) { return 'بعد ' + n + ' أيام'; },
       before: function (n) { return 'قبل ' + n + ' أيام'; },
       crossed: 'تجاوز منتصف الليل',
@@ -24,6 +30,8 @@
       install: 'Install app',
       h: 'hr', m: 'min', s: 'sec',
       tomorrow: 'tomorrow', yesterday: 'yesterday',
+      between: 'Time between', firstEarlier: 'First time is earlier',
+      duration: function (n, unit) { return unit === 'h' ? 'hr' : unit === 'm' ? 'min' : 'sec'; },
       after: function (n) { return n + ' days later'; },
       before: function (n) { return n + ' days earlier'; },
       crossed: 'crossed midnight',
@@ -49,6 +57,14 @@
   }
   function split(sec) { return { h: Math.floor(sec / 3600), m: Math.floor((sec % 3600) / 60), s: sec % 60 }; }
   function fmt(sec) { var p = split(sec); return pad(p.h) + ':' + pad(p.m) + ':' + pad(p.s); }
+  function fmtDuration(sec) { var p = split(sec); return p.h + ':' + pad(p.m) + ':' + pad(p.s); }
+  function durationText(sec, L) {
+    var p = split(sec), parts = [];
+    if (p.h) parts.push(p.h + ' ' + L.duration(p.h, 'h'));
+    if (p.m) parts.push(p.m + ' ' + L.duration(p.m, 'm'));
+    if (p.s || !parts.length) parts.push(p.s + ' ' + L.duration(p.s, 's'));
+    return parts.join(' ');
+  }
   function fmt12(sec, L) {
     var p = split(sec), h = p.h % 12; if (h === 0) h = 12;
     return h + ':' + pad(p.m) + ':' + pad(p.s) + ' ' + (p.h < 12 ? L.am : L.pm);
@@ -64,9 +80,13 @@
   function current() {
     var a = readTime(['aH', 'aM', 'aS']);
     var b = readTime(['bH', 'bM', 'bS']);
-    var total = a.sec + (state.op === 'add' ? b.sec : -b.sec);
+    if (state.op === 'sub') {
+      var gap = Math.abs(a.sec - b.sec);
+      return { a: a, b: b, op: state.op, total: gap, days: 0, rem: gap, earlier: a.sec < b.sec };
+    }
+    var total = a.sec + b.sec;
     var days = Math.floor(total / 86400);
-    return { a: a, b: b, op: state.op, total: total, days: days, rem: total - days * 86400 };
+    return { a: a, b: b, op: state.op, total: total, days: days, rem: total - days * 86400, earlier: false };
   }
 
   function setDetail(eq, note) {
@@ -87,16 +107,20 @@
 
   function render() {
     var L = T[state.lang], r = current();
-    var day = r.days !== 0 ? dayLabel(r.days, L) : '';
-    $('out24').textContent = fmt(r.rem);
+    var isSub = r.op === 'sub';
+    var day = !isSub && r.days !== 0 ? dayLabel(r.days, L) : '';
+    $('lblResult').textContent = isSub ? L.between : L.result;
+    $('resultCard').classList.toggle('is-duration', isSub);
+    $('out24').textContent = isSub ? durationText(r.rem, L) : fmt(r.rem);
     var t12 = $('out12');
-    t12.textContent = fmt12(r.rem, L);
+    t12.textContent = isSub ? fmtDuration(r.rem) : fmt12(r.rem, L);
     t12.style.direction = 'ltr';
     $('detail').style.direction = state.lang === 'ar' ? 'rtl' : 'ltr';
-    setDetail(fmt(r.a.sec) + ' ' + (r.op === 'add' ? '+' : '−') + ' ' + fmt(r.b.sec), r.days !== 0 ? L.crossed : '');
+    setDetail(fmt(r.a.sec) + ' ' + (r.op === 'add' ? '+' : '−') + ' ' + fmt(r.b.sec), isSub ? (r.earlier ? L.firstEarlier : '') : (r.days !== 0 ? L.crossed : ''));
     var dn = $('dayNote');
     if (day) { dn.textContent = day; dn.hidden = false; } else { dn.hidden = true; dn.textContent = ''; }
-    $('resultCard').setAttribute('aria-label', L.result + ': ' + fmt(r.rem) + (day ? ' ' + day : ''));
+    var label = isSub ? L.between + ': ' + durationText(r.rem, L) + ' (' + fmtDuration(r.rem) + ')' + (r.earlier ? ', ' + L.firstEarlier : '') : L.result + ': ' + fmt(r.rem) + (day ? ' ' + day : '');
+    $('resultCard').setAttribute('aria-label', label);
   }
 
   function applyLang(lang) {
@@ -150,9 +174,12 @@
     var L = T[state.lang];
     var a = e.a[0] * 3600 + e.a[1] * 60 + e.a[2];
     var b = e.b[0] * 3600 + e.b[1] * 60 + e.b[2];
-    var t = typeof e.t === 'number' ? e.t : a + (e.op === 'add' ? b : -b);
-    var days = Math.floor(t / 86400);
-    return { eq: fmt(a) + ' ' + (e.op === 'add' ? '+' : '−') + ' ' + fmt(b), res: fmt(t - days * 86400), day: dayLabel(days, L) };
+    var op = e.op || 'sub';
+    var t = op === 'add' ? (typeof e.t === 'number' ? e.t : a + b) : Math.abs(a - b);
+    var days = op === 'add' ? Math.floor(t / 86400) : 0;
+    var res = op === 'add' ? fmt(t - days * 86400) + (dayLabel(days, L) ? ' · ' + dayLabel(days, L) : '') : durationText(t, L);
+    var note = op === 'sub' && a < b ? L.firstEarlier : '';
+    return { eq: fmt(a) + ' ' + (op === 'add' ? '+' : '−') + ' ' + fmt(b), res: res, note: note };
   }
   function renderHistory() {
     var L = T[state.lang], ul = $('histList'), items = loadHistory();
@@ -167,7 +194,7 @@
     items.forEach(function (e) {
       var t = entryText(e), li = document.createElement('li');
       var eq = document.createElement('span'); eq.className = 'eq'; eq.textContent = t.eq;
-      var rv = document.createElement('span'); rv.className = 'rv'; rv.textContent = t.res + (t.day ? ' · ' + t.day : '');
+      var rv = document.createElement('span'); rv.className = 'rv'; rv.textContent = t.res + (t.note ? ' · ' + t.note : '');
       li.appendChild(eq); li.appendChild(rv); ul.appendChild(li);
     });
   }

@@ -1,5 +1,5 @@
 /* Time Calc service worker: offline-first, no network calls to third parties. */
-var CACHE = 'timecalc-v4';
+var CACHE = 'timecalc-v5';
 var ASSETS = [
   './',
   './index.html',
