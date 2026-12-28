@@ -1,5 +1,5 @@
 /* Time Calc service worker: offline-first, no network calls to third parties. */
-var CACHE = 'timecalc-v2';
+var CACHE = 'timecalc-v3';
 var ASSETS = [
   './',
   './index.html',
@@ -16,7 +16,12 @@ var ASSETS = [
 self.addEventListener('install', function (e) {
   e.waitUntil(
     caches.open(CACHE).then(function (c) {
-      return c.addAll(ASSETS);
+      return Promise.all(ASSETS.map(function (u) {
+        return fetch(new Request(u, { cache: 'reload' })).then(function (res) {
+          if (!res || !res.ok) throw new Error('precache failed: ' + u);
+          return c.put(u, res);
+        });
+      }));
     }).then(function () { return self.skipWaiting(); })
   );
 });
